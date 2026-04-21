@@ -1,4 +1,4 @@
-import Footer from "../components/footer/page"
+import Footer from "../../components/footer/page"
 export default function Identify() {
     return (
         <>

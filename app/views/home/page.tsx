@@ -1,6 +1,6 @@
 import Image from "next/image"
-import Footer from "../components/footer/page"
-import People from "../components/people/page"
+import Footer from "../../components/footer/page"
+import People from "../../components/people/page"
 
 export default function HomePage() {
   return (

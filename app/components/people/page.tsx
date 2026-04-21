@@ -1,6 +1,6 @@
 "use client"
 import Image from "next/image"
-import { usePathname,useRouter } from 'next/navigation'
+import {useRouter } from 'next/navigation'
 
 
 export default function People() {
@@ -8,7 +8,7 @@ export default function People() {
     const router = useRouter()
     function toClick() {
         // 跳转到你想去的页面
-        router.push('/detail') 
+        router.push('/views/detail') 
         // 或者跳转到详情页，比如 /detail/123
         // router.push('/detail/' + userId)
     }
