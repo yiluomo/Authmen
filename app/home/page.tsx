@@ -1,5 +1,6 @@
 import Image from "next/image"
 import Footer from "../components/footer/page"
+import People from "../components/people/page"
 
 export default function HomePage() {
   return (
@@ -27,6 +28,7 @@ export default function HomePage() {
           />
         </div>
       </div>
+      <People />
       <Footer /> 
     </>
   )
