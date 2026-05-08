@@ -1,90 +1,323 @@
-"use client"
-import { useRouter } from "next/navigation"
-import { useState } from "react"
-export default function Detail() {
-    const router = useRouter()
-    type FriendState = {
-        name: string;
-        contact: string;
-        code: string;
-        time?: number; // 可选属性的类型定义在这里
-    };
+"use client";
+import { useEffect, useState, useCallback, useRef } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import {
+  getContactById,
+  recordVerification,
+  deleteContact,
+  updateContact,
+  getOrCreateMyKey,
+  formatTime,
+  type Contact,
+} from "../../lib/secret";
+import { generateTOTP, verifyTOTP, deriveSharedSecret, getRemainingSeconds } from "../../lib/totp";
+import { Suspense } from "react";
 
-    // 再给 useState 指定类型
-    const [friendState, setFriendState] = useState<FriendState>({
-        name: '张三',
-        contact: '1234567890',
-        code: '123456',
-        time: 30, // 这里就只写值，不写类型
-    });
-    function toClick() {
-        // 跳转到你想去的页面
-        router.push('/')
-        // 或者跳转到详情页，比如 /detail/123
-        // router.push('/detail/' + userId)
+function DetailContent() {
+  const router = useRouter();
+  const params = useSearchParams();
+  const contactId = params.get("id") ?? "";
+
+  const [contact, setContact] = useState<Contact | null>(null);
+  const [myOtp, setMyOtp] = useState("------");
+  const [secondsLeft, setSecondsLeft] = useState(getRemainingSeconds());
+  const [inputOtp, setInputOtp] = useState(["", "", "", "", "", ""]);
+  const [verifyResult, setVerifyResult] = useState<"idle" | "success" | "fail">("idle");
+  const [showDelete, setShowDelete] = useState(false);
+  const [editingName, setEditingName] = useState(false);
+  const [nameInput, setNameInput] = useState("");
+  const inputRefs = useRef<(HTMLInputElement | null)[]>([]);
+
+  const sharedSecretRef = useRef<string>("");
+
+  const loadContact = useCallback(async () => {
+    const c = getContactById(contactId);
+    if (!c) { router.replace("/"); return; }
+    setContact(c);
+    setNameInput(c.nickname);
+    const myKey = getOrCreateMyKey();
+    const shared = await deriveSharedSecret(myKey, c.publicKey);
+    sharedSecretRef.current = shared;
+    const otp = await generateTOTP(shared);
+    setMyOtp(otp);
+  }, [contactId, router]);
+
+  useEffect(() => {
+    loadContact();
+  }, [loadContact]);
+
+  // Countdown + refresh OTP
+  useEffect(() => {
+    const timer = setInterval(async () => {
+      const s = getRemainingSeconds();
+      setSecondsLeft(s);
+      if (s === 30 && sharedSecretRef.current) {
+        const otp = await generateTOTP(sharedSecretRef.current);
+        setMyOtp(otp);
+      }
+    }, 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const isExpiring = secondsLeft <= 5;
+
+  // Handle OTP input
+  const handleOtpInput = (idx: number, value: string) => {
+    if (!/^\d*$/.test(value)) return;
+    const ch = value.slice(-1);
+    const next = [...inputOtp];
+    next[idx] = ch;
+    setInputOtp(next);
+    setVerifyResult("idle");
+    if (ch && idx < 5) {
+      inputRefs.current[idx + 1]?.focus();
     }
-    return (
-        <>
-            <div className="bg-[#1682e7] h-40">
-                <div className="flex justify-between p-4 ">
-                    <svg
-                        width={30}
-                        height={30}
-                        viewBox="0 0 1024 1024"
-                        xmlns="http://www.w3.org/2000/svg"
-                        onClick={toClick}
-                    >
-                        <path d="M862.485 481.154H234.126l203.3-203.3c12.497-12.497 12.497-32.758 0-45.255s-32.758-12.497-45.255 0L135.397 489.373c-12.497 12.497-12.497 32.758 0 45.254l256.774 256.775c6.249 6.248 14.438 9.372 22.627 9.372s16.379-3.124 22.627-9.372c12.497-12.497 12.497-32.759 0-45.255l-203.3-203.301h628.36c17.036 0 30.846-13.81 30.846-30.846s-13.81-30.846-30.846-30.846z" fill="#fff" />
-                    </svg>
-                    <svg
-                        width={30}
-                        height={30}
-                        viewBox="0 0 1024 1024"
-                        xmlns="http://www.w3.org/2000/svg"
-                    >
-                        <path d="M672 512a160 160 0 1 1-320 0 160 160 0 0 1 320 0z m-64 0a96 96 0 1 0-192 0 96 96 0 0 0 192 0z" fill="#ffffff" p-id="3553"></path><path d="M826.56 565.76l59.296 52c9.152 8.064 12.48 21.056 8.448 32.48l-0.832 2.432a416.832 416.832 0 0 1-72.16 128.064l-1.632 1.92a28.512 28.512 0 0 1-31.776 8.832l-73.6-26.848a315.136 315.136 0 0 1-90.304 53.504l-14.208 78.944a29.408 29.408 0 0 1-23.36 23.84l-2.432 0.48a396.288 396.288 0 0 1-144 0l-2.432-0.48a29.408 29.408 0 0 1-23.36-23.84l-14.304-79.328a314.752 314.752 0 0 1-89.632-53.28l-74.176 27.008a28.64 28.64 0 0 1-31.776-8.832l-1.6-1.92a415.776 415.776 0 0 1-72.192-128.064l-0.8-2.432a30.24 30.24 0 0 1 8.416-32.672l60.032-52.576c-2.816-17.344-4.16-35.2-4.16-53.024 0-17.728 1.344-35.552 4.16-53.024L138.144 406.4a30.336 30.336 0 0 1-8.416-32.704l0.8-2.4A416.864 416.864 0 0 1 202.688 243.2l1.632-1.92a28.512 28.512 0 0 1 31.776-8.864l74.176 27.04a316.8 316.8 0 0 1 89.632-53.312l14.304-79.296a29.408 29.408 0 0 1 23.36-23.872l2.464-0.448a399.008 399.008 0 0 1 143.968 0l2.432 0.448c11.84 2.24 21.184 11.712 23.36 23.872l14.208 78.944a317.248 317.248 0 0 1 90.272 53.472l73.6-26.848a28.608 28.608 0 0 1 31.808 8.832l1.6 1.952a414.688 414.688 0 0 1 72.192 128.064l0.832 2.4a30.24 30.24 0 0 1-8.448 32.704l-59.296 52a342.336 342.336 0 0 1 0 107.36z m-60.832-53.6c0-14.4-1.184-28.8-3.456-42.816l-5.888-37.056 67.648-59.328a352.992 352.992 0 0 0-38.592-68.352l-84.032 30.56-28.416-23.968a252.832 252.832 0 0 0-71.808-42.528l-34.496-13.28-16.192-90.08a333.376 333.376 0 0 0-76.992 0l-16.192 90.272-34.304 13.28a251.968 251.968 0 0 0-71.264 42.432l-28.448 24.064-84.576-30.848a345.824 345.824 0 0 0-38.56 68.352l68.352 59.904-5.888 37.12a262.4 262.4 0 0 0-3.328 42.272c0 14.112 1.152 28.416 3.328 42.24l5.888 37.152-68.352 59.904c10.304 24.16 23.168 47.072 38.56 68.352l84.576-30.848 28.448 24.064a251.936 251.936 0 0 0 71.232 42.432l34.24 13.472 16.224 90.24c25.504 2.976 51.52 2.976 76.96 0l16.192-90.048 34.496-13.28a251.584 251.584 0 0 0 71.808-42.56l28.448-23.936 84 30.56c15.392-21.28 28.352-44.128 38.592-68.352l-67.648-59.328 5.984-37.248c2.24-14.016 3.424-28.416 3.424-42.816z" fill="#fff" />
-                    </svg>
-                </div>
-                <div>
-                    <div className="flex items-center w-full h-15   mt-2 p-2 gap-5 ">
-                        <div className="w-13 h-13 bg-white rounded-full " >
+  };
 
-                        </div>
-                        <div className="flex flex-col flex-1 text-white">
-                            <h1 className="text-2xl ">{friendState.name}</h1>
-                            <p className="text-xl ">{friendState.contact}</p>
-                        </div>
+  const handleOtpKeyDown = (idx: number, e: React.KeyboardEvent) => {
+    if (e.key === "Backspace" && !inputOtp[idx] && idx > 0) {
+      inputRefs.current[idx - 1]?.focus();
+    }
+  };
 
-                    </div>
-                </div>
+  const handleVerify = async () => {
+    const token = inputOtp.join("");
+    if (token.length < 6 || !sharedSecretRef.current) return;
+    const ok = await verifyTOTP(sharedSecretRef.current, token);
+    setVerifyResult(ok ? "success" : "fail");
+    if (ok) {
+      recordVerification(contactId);
+      const updated = getContactById(contactId);
+      if (updated) setContact(updated);
+    }
+    // Auto clear after 3s
+    setTimeout(() => {
+      setVerifyResult("idle");
+      setInputOtp(["", "", "", "", "", ""]);
+      inputRefs.current[0]?.focus();
+    }, 3000);
+  };
 
+  const handleDelete = () => {
+    deleteContact(contactId);
+    router.replace("/");
+  };
 
+  const handleSaveName = () => {
+    if (nameInput.trim() && contact) {
+      updateContact(contact.id, { nickname: nameInput.trim() });
+      setContact({ ...contact, nickname: nameInput.trim() });
+    }
+    setEditingName(false);
+  };
+
+  if (!contact) return null;
+
+  const circumference = 2 * Math.PI * 14; // radius=14
+  const progress = secondsLeft / 30;
+
+  return (
+    <div style={{ minHeight: "100vh", background: "var(--bg-primary)" }}>
+      {/* 顶部蓝色区域 */}
+      <div style={{
+        background: "linear-gradient(135deg, #0d2a5e 0%, #1682e7 100%)",
+        paddingTop: "env(safe-area-inset-top)",
+        paddingBottom: 24,
+      }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "12px 16px" }}>
+          <button className="back-btn" onClick={() => router.back()}>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+              <path d="M19 12H5M12 19L5 12L12 5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </button>
+          <button
+            onClick={() => setShowDelete(true)}
+            style={{ background: "rgba(255,255,255,0.15)", border: "none", cursor: "pointer", color: "white", padding: "6px 12px", borderRadius: 8, fontSize: 13 }}
+          >
+            ⋯
+          </button>
+        </div>
+
+        {/* 联系人信息 */}
+        <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 8, padding: "0 16px 8px" }}>
+          <div style={{ fontSize: 56, width: 80, height: 80, background: "rgba(255,255,255,0.15)", borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center", border: "2px solid rgba(255,255,255,0.3)" }}>
+            {contact.avatar}
+          </div>
+          {editingName ? (
+            <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+              <input
+                value={nameInput}
+                onChange={e => setNameInput(e.target.value)}
+                onKeyDown={e => { if (e.key === "Enter") handleSaveName(); if (e.key === "Escape") setEditingName(false); }}
+                autoFocus
+                style={{
+                  background: "rgba(255,255,255,0.2)", border: "1px solid rgba(255,255,255,0.4)",
+                  borderRadius: 8, color: "white", fontSize: 18, fontWeight: 700,
+                  padding: "6px 12px", outline: "none", textAlign: "center",
+                }}
+              />
+              <button onClick={handleSaveName} style={{ background: "rgba(255,255,255,0.2)", border: "none", cursor: "pointer", color: "white", padding: "6px 10px", borderRadius: 8 }}>✓</button>
             </div>
-            <div className="border-b-[0.5px] h-12 flex items-center p-2 gap-3"  >
-                <svg
-                    width={30}
-                    height={30}
-                    viewBox="0 0 1024 1024"
-                    xmlns="http://www.w3.org/2000/svg"
-                >
-                    <path d="M512 1018c-68.3 0-134.6-13.4-197-39.8-60.3-25.5-114.4-62-160.8-108.4C107.7 823.3 71.3 769.2 45.8 709 19.4 646.6 6 580.3 6 512s13.4-134.6 39.8-197c25.5-60.3 62-114.4 108.4-160.8C200.7 107.7 254.8 71.3 315 45.8 377.4 19.4 443.7 6 512 6s134.6 13.4 197 39.8c60.3 25.5 114.4 62 160.8 108.4 46.5 46.5 82.9 100.6 108.4 160.8 26.4 62.4 39.8 128.7 39.8 197s-13.4 134.6-39.8 197c-25.5 60.3-62 114.4-108.4 160.8S769.2 952.7 709 978.2c-62.4 26.4-128.7 39.8-197 39.8z m0-980C250.6 38 38 250.6 38 512s212.6 474 474 474 474-212.6 474-474S773.4 38 512 38z" fill="#8a8a8a" p-id="5530"></path><path d="M634.7 451.671h-32v-71.3c0-50-40.7-90.7-90.7-90.7s-90.7 40.7-90.7 90.7v71.3h-32v-71.3c0-67.6 55-122.7 122.7-122.7s122.7 55 122.7 122.7v71.3z" fill="#8a8a8a" p-id="5531"></path><path d="M661.3 728.971H362.7c-35.3-0.1-63.9-28.7-64-64v-170.7c0.1-35.3 28.7-63.9 64-64h298.7c35.3 0 64 28.7 64 64v170.7c-0.1 35.4-28.7 64-64.1 64zM512 515.671c-17.7 0-32 14.3-32 32 0 13.6 8.5 25.7 21.3 30.2v55.1c0 5.9 4.8 10.7 10.7 10.7s10.7-4.8 10.7-10.7v-55.2c12.8-4.5 21.5-16.6 21.5-30.2-0.1-17.7-14.4-32-32.2-31.9z" fill="#8a8a8a" p-id="5532"></path>
-                </svg>
-                <h2 className="text-slate-400">已启用一次性密码</h2>
+          ) : (
+            <button
+              onClick={() => setEditingName(true)}
+              style={{ background: "none", border: "none", cursor: "pointer", color: "white", fontSize: 22, fontWeight: 700, display: "flex", alignItems: "center", gap: 6 }}
+            >
+              {contact.nickname}
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" style={{ opacity: 0.7 }}>
+                <path d="M11 5H6C4.89543 5 4 5.89543 4 7V18C4 19.1046 4.89543 20 6 20H17C18.1046 20 19 19.1046 19 18V13M17.5 3.5C18.3284 2.67157 19.6716 2.67157 20.5 3.5C21.3284 4.32843 21.3284 5.67157 20.5 6.5L12 15L8 16L9 12L17.5 3.5Z" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </button>
+          )}
+          <div style={{ fontSize: 12, color: "rgba(255,255,255,0.6)" }}>
+            添加于 {formatTime(contact.addedAt)}
+            {contact.verifyCount ? ` · 已验证 ${contact.verifyCount} 次` : ""}
+          </div>
+        </div>
+      </div>
+
+      {/* 我方 OTP 展示 */}
+      <div style={{ padding: "16px 16px 0" }}>
+        <div className="card" style={{ padding: 16 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+            <div>
+              <div style={{ fontSize: 12, color: "var(--text-muted)", marginBottom: 2 }}>我的动态验证码</div>
+              <div style={{ fontSize: 11, color: "var(--text-secondary)" }}>将此码告知对方，供对方核验你的身份</div>
             </div>
-            <div className="border-b-[0.5px] h-30 flex items-center p-2 gap-3"  >
-                <svg
-                    width={30}
-                    height={30}
-                    viewBox="0 0 1024 1024"
-                    xmlns="http://www.w3.org/2000/svg"
-                >
-                    <path d="M512 1018c-68.3 0-134.6-13.4-197-39.8-60.3-25.5-114.4-62-160.8-108.4C107.7 823.3 71.3 769.2 45.8 709 19.4 646.6 6 580.3 6 512s13.4-134.6 39.8-197c25.5-60.3 62-114.4 108.4-160.8C200.7 107.7 254.8 71.3 315 45.8 377.4 19.4 443.7 6 512 6s134.6 13.4 197 39.8c60.3 25.5 114.4 62 160.8 108.4 46.5 46.5 82.9 100.6 108.4 160.8 26.4 62.4 39.8 128.7 39.8 197s-13.4 134.6-39.8 197c-25.5 60.3-62 114.4-108.4 160.8S769.2 952.7 709 978.2c-62.4 26.4-128.7 39.8-197 39.8z m0-980C250.6 38 38 250.6 38 512s212.6 474 474 474 474-212.6 474-474S773.4 38 512 38z" fill="#8a8a8a" p-id="5530"></path><path d="M634.7 451.671h-32v-71.3c0-50-40.7-90.7-90.7-90.7s-90.7 40.7-90.7 90.7v71.3h-32v-71.3c0-67.6 55-122.7 122.7-122.7s122.7 55 122.7 122.7v71.3z" fill="#8a8a8a" p-id="5531"></path><path d="M661.3 728.971H362.7c-35.3-0.1-63.9-28.7-64-64v-170.7c0.1-35.3 28.7-63.9 64-64h298.7c35.3 0 64 28.7 64 64v170.7c-0.1 35.4-28.7 64-64.1 64zM512 515.671c-17.7 0-32 14.3-32 32 0 13.6 8.5 25.7 21.3 30.2v55.1c0 5.9 4.8 10.7 10.7 10.7s10.7-4.8 10.7-10.7v-55.2c12.8-4.5 21.5-16.6 21.5-30.2-0.1-17.7-14.4-32-32.2-31.9z" fill="#8a8a8a" p-id="5532"></path>
-                </svg>
-                <div>
-                    <h2 className="text-slate-400">一次性密码代码</h2>
-                    <div className="tracking-widest  text-4xl" >{friendState.code}</div>
-                </div>
+            {/* 倒计时圆环 */}
+            <svg width="36" height="36" viewBox="0 0 36 36">
+              <circle cx="18" cy="18" r="14" fill="none" stroke="var(--border)" strokeWidth="3" />
+              <circle
+                cx="18" cy="18" r="14" fill="none"
+                stroke={isExpiring ? "var(--warning)" : "var(--accent)"}
+                strokeWidth="3"
+                strokeDasharray={circumference}
+                strokeDashoffset={circumference * (1 - progress)}
+                strokeLinecap="round"
+                className="progress-ring"
+                style={{ transform: "rotate(-90deg)", transformOrigin: "center", transition: "stroke-dashoffset 1s linear, stroke 0.3s" }}
+              />
+              <text x="18" y="22" textAnchor="middle" fill={isExpiring ? "var(--warning)" : "var(--text-primary)"}
+                style={{ fontSize: 10, fontWeight: 700, fontFamily: "monospace" }}>
+                {secondsLeft}
+              </text>
+            </svg>
+          </div>
+
+          <div className="otp-display">
+            {myOtp.split("").slice(0, 3).map((d, i) => (
+              <div key={i} className={`otp-digit ${isExpiring ? "expiring" : ""}`}>{d}</div>
+            ))}
+            <div className="otp-separator" />
+            {myOtp.split("").slice(3).map((d, i) => (
+              <div key={i + 3} className={`otp-digit ${isExpiring ? "expiring" : ""}`}>{d}</div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* 验证对方 OTP */}
+      <div style={{ padding: "12px 16px 0" }}>
+        <div className="card" style={{ padding: 16 }}>
+          <div style={{ fontSize: 12, color: "var(--text-muted)", marginBottom: 4 }}>验证对方身份</div>
+          <div style={{ fontSize: 11, color: "var(--text-secondary)", marginBottom: 14 }}>
+            输入对方告知你的 6 位验证码，核验其真实身份
+          </div>
+
+          {verifyResult === "idle" && (
+            <>
+              <div className="otp-input" style={{ marginBottom: 14 }}>
+                {inputOtp.map((v, i) => (
+                  <input
+                    key={i}
+                    ref={el => { inputRefs.current[i] = el; }}
+                    value={v}
+                    onChange={e => handleOtpInput(i, e.target.value)}
+                    onKeyDown={e => handleOtpKeyDown(i, e)}
+                    inputMode="numeric"
+                    maxLength={1}
+                  />
+                ))}
+              </div>
+              <button
+                className="btn btn-primary btn-full"
+                onClick={handleVerify}
+                disabled={inputOtp.join("").length < 6}
+                style={{ opacity: inputOtp.join("").length < 6 ? 0.5 : 1 }}
+              >
+                验证身份
+              </button>
+            </>
+          )}
+
+          {verifyResult === "success" && (
+            <div className="scale-in" style={{
+              display: "flex", flexDirection: "column", alignItems: "center", gap: 8, padding: "16px 0"
+            }}>
+              <div style={{ fontSize: 48 }}>✅</div>
+              <div style={{ fontWeight: 700, fontSize: 17, color: "var(--success)" }}>身份验证通过</div>
+              <div style={{ fontSize: 13, color: "var(--text-secondary)" }}>这确实是 {contact.nickname} 本人</div>
             </div>
-        </>
-    )
+          )}
+
+          {verifyResult === "fail" && (
+            <div className="scale-in" style={{
+              display: "flex", flexDirection: "column", alignItems: "center", gap: 8, padding: "16px 0"
+            }}>
+              <div style={{ fontSize: 48 }}>❌</div>
+              <div style={{ fontWeight: 700, fontSize: 17, color: "var(--danger)" }}>验证失败</div>
+              <div style={{ fontSize: 13, color: "var(--text-secondary)" }}>验证码不匹配，请警惕诈骗！</div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* 公钥信息 */}
+      <div style={{ padding: "12px 16px 32px" }}>
+        <div className="card">
+          <div className="info-row">
+            <span className="info-label">公钥（前8位）</span>
+            <span className="info-value" style={{ fontFamily: "monospace", fontSize: 12 }}>
+              {contact.publicKey.substring(0, 8)}...
+            </span>
+          </div>
+          <div className="info-row">
+            <span className="info-label">验证模式</span>
+            <span className="badge badge-accent">TOTP 离线</span>
+          </div>
+          {contact.lastVerified && (
+            <div className="info-row">
+              <span className="info-label">最近验证</span>
+              <span className="info-value">{formatTime(contact.lastVerified)}</span>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* 删除确认模态 */}
+      {showDelete && (
+        <div className="modal-overlay" onClick={() => setShowDelete(false)}>
+          <div className="modal-content" onClick={e => e.stopPropagation()}>
+            <div className="modal-handle" />
+            <div style={{ fontWeight: 700, fontSize: 18, marginBottom: 8 }}>删除联系人</div>
+            <div style={{ color: "var(--text-secondary)", fontSize: 14, marginBottom: 20 }}>
+              确定要删除「{contact.nickname}」吗？删除后共享密钥将失效，需重新添加。
+            </div>
+            <div style={{ display: "flex", gap: 10 }}>
+              <button className="btn btn-ghost" style={{ flex: 1 }} onClick={() => setShowDelete(false)}>取消</button>
+              <button className="btn btn-danger" style={{ flex: 1 }} onClick={handleDelete}>确认删除</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default function DetailPage() {
+  return (
+    <Suspense fallback={<div style={{ color: "var(--text-secondary)", padding: 32, textAlign: "center" }}>加载中…</div>}>
+      <DetailContent />
+    </Suspense>
+  );
 }
